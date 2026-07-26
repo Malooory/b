@@ -1,0 +1,275 @@
+--[[
+    Stripped DaraHub Nico Nextbot
+    - Realistic Auto Jump (button + toggle)
+    - Default acceleration only
+    - 2D ESP for Players + Nextbots
+]]
+
+if getgenv().DaraHubStrippedExecuted then
+    return
+end
+getgenv().DaraHubStrippedExecuted = true
+
+WindUI = loadstring(game:HttpGet("https://darahub.pages.dev/Module/Library/GUI/WindUI-Moded/main.lua"))()
+loadstring(game:HttpGet("https://darahub.pages.dev/Module/Library/GUI/LoadAll.lua"))()
+
+local Window = WindUI:CreateWindow({
+    Title = "Dara Hub | Stripped",
+    Icon = "rbxassetid://137330250139083",
+    Author = "Stripped Version",
+    Folder = "Darahub/Stripped",
+    Size = UDim2.fromOffset(420, 380),
+    Theme = "Dark",
+    Acrylic = false,
+    SideBarWidth = 160,
+})
+
+WindUI.TransparencyValue = 0.7
+Window:ToggleTransparency(true)
+
+local Tabs = {
+    Main = Window:Tab({ Title = "Main", Icon = "layout-grid" }),
+    ESP  = Window:Tab({ Title = "ESP", Icon = "eye" }),
+}
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local Character, Humanoid, HumanoidRootPart
+
+local function setupCharacter(char)
+    Character = char
+    Humanoid = char:FindFirstChildOfClass("Humanoid")
+    HumanoidRootPart = char:FindFirstChild("HumanoidRootPart")
+end
+
+if LocalPlayer.Character then
+    setupCharacter(LocalPlayer.Character)
+end
+LocalPlayer.CharacterAdded:Connect(setupCharacter)
+
+local AutoJumpEnabled = false
+local JumpConnection = nil
+local DEFAULT_JUMP_POWER = 28.302
+
+local function doJump()
+    if not Humanoid or not Humanoid.Parent then return end
+    if Humanoid.FloorMaterial == Enum.Material.Air then
+        Humanoid.Jump = false
+        return
+    end
+    if Humanoid.JumpPower == 0 then
+        Humanoid.JumpPower = DEFAULT_JUMP_POWER
+    end
+    Humanoid.Jump = true
+end
+
+local function startAutoJump()
+    if JumpConnection then return end
+    JumpConnection = RunService.RenderStepped:Connect(function()
+        if AutoJumpEnabled then
+            doJump()
+        end
+    end)
+end
+
+local function stopAutoJump()
+    if JumpConnection then
+        JumpConnection:Disconnect()
+        JumpConnection = nil
+    end
+    if Humanoid then
+        Humanoid.Jump = false
+    end
+end
+
+Tabs.Main:Toggle({
+    Title = "Auto Jump (Realistic)",
+    Flag = "AutoJump",
+    Value = false,
+    Callback = function(state)
+        AutoJumpEnabled = state
+        if state then
+            startAutoJump()
+        else
+            stopAutoJump()
+        end
+    end
+})
+
+pcall(function()
+    local ButtonLib = loadstring(game:HttpGet("https://darahub.pages.dev/Module/Library/GUI/ButtonLib.lua"))()
+    ButtonLib.Create:Toggle({
+        Text = "Auto Jump",
+        Flag = "AutoJumpButton",
+        Default = false,
+        Callback = function(state)
+            AutoJumpEnabled = state
+            if state then
+                startAutoJump()
+            else
+                stopAutoJump()
+            end
+        end
+    })
+end)
+
+local playerEspElements = {}
+local botEspElements = {}
+local playerBoxesEnabled = false
+local botBoxesEnabled = false
+
+local function findHumanoid(model)
+    return model:FindFirstChildOfClass("Humanoid")
+end
+
+local function findRoot(model)
+    return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso") or model:FindFirstChild("UpperTorso")
+end
+
+local function getDistance(pos)
+    return (Camera.CFrame.Position - pos).Magnitude
+end
+
+local function create2DBox(model, color, scale)
+    local existing = model:FindFirstChild("ESP_2DBox")
+    if existing then existing:Destroy() end
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "ESP_2DBox"
+    billboard.Adornee = findRoot(model) or model
+    billboard.Size = UDim2.new(4 * scale, 0, 6 * scale, 0)
+    billboard.StudsOffset = Vector3.new(0, 0, 0)
+    billboard.AlwaysOnTop = true
+    billboard.Parent = model
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 1, 0)
+    frame.BackgroundTransparency = 1
+    frame.BorderSizePixel = 2
+    frame.BorderColor3 = color
+    frame.Parent = billboard
+
+    return billboard
+end
+
+local function remove2DBox(model)
+    local box = model:FindFirstChild("ESP_2DBox")
+    if box then box:Destroy() end
+end
+
+local function updatePlayerESP()
+    local current = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local hum = findHumanoid(plr.Character)
+            local root = findRoot(plr.Character)
+            if hum and hum.Health > 0 and root then
+                current[plr.Character] = true
+                if not playerEspElements[plr.Character] then
+                    playerEspElements[plr.Character] = {}
+                end
+                local esp = playerEspElements[plr.Character]
+                local dist = getDistance(root.Position)
+                local scale = math.clamp(20 / dist, 0.4, 1.8)
+
+                if playerBoxesEnabled then
+                    if not esp.box then
+                        esp.box = create2DBox(plr.Character, Color3.fromRGB(0, 170, 255), scale)
+                    end
+                else
+                    if esp.box then
+                        remove2DBox(plr.Character)
+                        esp.box = nil
+                    end
+                end
+            end
+        end
+    end
+
+    for char, esp in pairs(playerEspElements) do
+        if not current[char] then
+            if esp.box then remove2DBox(char) end
+            playerEspElements[char] = nil
+        end
+    end
+end
+
+local function updateBotESP()
+    local botsFolder = workspace:FindFirstChild("bots")
+    if not botsFolder then return end
+
+    local current = {}
+    for _, bot in ipairs(botsFolder:GetChildren()) do
+        if bot:IsA("Model") then
+            local hum = findHumanoid(bot)
+            local root = findRoot(bot)
+            if hum and hum.Health > 0 and root then
+                current[bot] = true
+                if not botEspElements[bot] then
+                    botEspElements[bot] = {}
+                end
+                local esp = botEspElements[bot]
+                local dist = getDistance(root.Position)
+                local scale = math.clamp(20 / dist, 0.4, 1.8)
+
+                if botBoxesEnabled then
+                    if not esp.box then
+                        esp.box = create2DBox(bot, Color3.fromRGB(255, 50, 50), scale)
+                    end
+                else
+                    if esp.box then
+                        remove2DBox(bot)
+                        esp.box = nil
+                    end
+                end
+            end
+        end
+    end
+
+    for bot, esp in pairs(botEspElements) do
+        if not current[bot] then
+            if esp.box then remove2DBox(bot) end
+            botEspElements[bot] = nil
+        end
+    end
+end
+
+local renderConn
+local function startESP()
+    if renderConn then return end
+    renderConn = RunService.RenderStepped:Connect(function()
+        if playerBoxesEnabled then updatePlayerESP() end
+        if botBoxesEnabled then updateBotESP() end
+    end)
+end
+
+Tabs.ESP:Toggle({
+    Title = "Player 2D Boxes",
+    Flag = "PlayerBoxes",
+    Value = false,
+    Callback = function(state)
+        playerBoxesEnabled = state
+        if state then startESP() else
+            for char in pairs(playerEspElements) do remove2DBox(char) end
+            playerEspElements = {}
+        end
+    end
+})
+
+Tabs.ESP:Toggle({
+    Title = "Nextbot 2D Boxes",
+    Flag = "BotBoxes",
+    Value = false,
+    Callback = function(state)
+        botBoxesEnabled = state
+        if state then startESP() else
+            for bot in pairs(botEspElements) do remove2DBox(bot) end
+            botEspElements = {}
+        end
+    end
+})
+
+print("Stripped script loaded — Auto Jump + 2D ESP ready")
