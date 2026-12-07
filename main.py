@@ -7,9 +7,20 @@ import aiohttp
 
 TOKEN = os.environ["DISCORD_TOKEN"]
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
+REAPPLY_SECONDS = 600
+SETTINGS_URL = "https://discord.com/api/v10/users/@me/settings"
 
 GUILD_ID = "1575926901015318669"
 VOICE_CHANNEL_ID = "1576945270854258749"
+
+STATUS = "online"  # online, idle, dnd
+STATUS_TEXT = "/robloxlarp"  # leave as "" for no status text
+
+
+def build_activities():
+    if not STATUS_TEXT:
+        return []
+    return [{"type": 4, "name": "Custom Status", "state": STATUS_TEXT}]
 
 
 async def heartbeat_loop(ws, interval, state):
@@ -17,6 +28,30 @@ async def heartbeat_loop(ws, interval, state):
     while True:
         await ws.send_json({"op": 1, "d": state["seq"]})
         await asyncio.sleep(interval)
+
+
+async def save_status_to_account(session):
+    if not STATUS_TEXT:
+        return
+    body = {"status": STATUS, "custom_status": {"text": STATUS_TEXT}}
+    headers = {"Authorization": TOKEN, "Content-Type": "application/json"}
+    try:
+        async with session.patch(SETTINGS_URL, json=body, headers=headers) as resp:
+            text = await resp.text()
+            print("save status to account, http", resp.status, text[:200], flush=True)
+    except Exception as e:
+        print("save status error:", repr(e), flush=True)
+
+
+async def status_keeper(ws, session):
+    while True:
+        await asyncio.sleep(REAPPLY_SECONDS)
+        await save_status_to_account(session)
+        await ws.send_json({
+            "op": 3,
+            "d": {"since": 0, "activities": build_activities(), "status": STATUS, "afk": False},
+        })
+        print("re-applied status", flush=True)
 
 
 async def join_voice(ws):
@@ -48,11 +83,12 @@ async def one_session():
                 "d": {
                     "token": TOKEN,
                     "properties": {"os": "windows", "browser": "chrome", "device": ""},
-                    "presence": {"status": "online", "afk": False, "since": 0, "activities": []},
+                    "presence": {"status": STATUS, "afk": False, "since": 0, "activities": build_activities()},
                 },
             })
 
             hb = asyncio.create_task(heartbeat_loop(ws, interval, state))
+            keeper = asyncio.create_task(status_keeper(ws, session))
             try:
                 async for msg in ws:
                     if msg.type != aiohttp.WSMsgType.TEXT:
@@ -63,6 +99,7 @@ async def one_session():
                     op = data["op"]
                     if op == 0 and data.get("t") == "READY":
                         print("READY - logged in, should be online", flush=True)
+                        await save_status_to_account(session)
                         await join_voice(ws)
                     elif op == 1:
                         await ws.send_json({"op": 1, "d": state["seq"]})
@@ -71,6 +108,7 @@ async def one_session():
                         break
             finally:
                 hb.cancel()
+                keeper.cancel()
             return ws.close_code
 
 
